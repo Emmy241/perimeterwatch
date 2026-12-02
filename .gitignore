@@ -1,0 +1,10 @@
+.env
+*.config.yaml
+*.msi
+*.deb
+*.dmp
+nmap-*.txt
+emulation-network-*.log
+reports/evidence/**/*.evtx
+__pycache__/
+tests/pcap/*.pcap

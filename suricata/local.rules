@@ -1,0 +1,19 @@
+# PerimeterWatch custom Suricata rules (pfSense Suricata package -> LAN interface)
+# SID range 9000001-9000099. ATTACK segment = 10.10.30.0/24, LAN ($HOME_NET) = 10.10.10.0/24.
+# Each rule maps to a Wazuh rule in detections/wazuh/perimeterwatch_rules.xml (PW-026..PW-030).
+
+# PW-026 / T1046 - 30+ SYNs from one attack host within 10 seconds
+alert tcp 10.10.30.0/24 any -> $HOME_NET any (msg:"PW TCP SYN port scan from attack segment"; flow:stateless; flags:S,12; detection_filter:track by_src, count 30, seconds 10; classtype:attempted-recon; metadata:mitre_technique T1046; sid:9000001; rev:1;)
+
+# PW-027 / T1021.002 - any SMB session attempt from the attack segment (alert at most once a minute per source)
+alert tcp 10.10.30.0/24 any -> $HOME_NET 445 (msg:"PW SMB connection attempt from attack segment to LAN"; flow:to_server; flags:S,12; threshold:type limit, track by_src, count 1, seconds 60; classtype:policy-violation; metadata:mitre_technique T1021.002; sid:9000002; rev:1;)
+
+# PW-028 / T1110.001 - 15+ new RDP connections from one source within 60 seconds
+alert tcp any any -> $HOME_NET 3389 (msg:"PW RDP connection flood, possible brute force"; flow:to_server; flags:S,12; detection_filter:track by_src, count 15, seconds 60; classtype:attempted-admin; metadata:mitre_technique T1110.001; sid:9000003; rev:1;)
+
+# PW-029 / T1071.004 - DNS label of 40+ characters leaving the LAN
+alert dns $HOME_NET any -> any any (msg:"PW Long DNS query label, possible DNS tunnelling"; dns.query; pcre:"/^[a-z0-9-]{40,}\./i"; threshold:type limit, track by_src, count 1, seconds 60; classtype:bad-unknown; metadata:mitre_technique T1071.004; sid:9000004; rev:1;)
+
+# PW-030 / T1071.001 - scripted HTTP clients leaving the LAN
+alert http $HOME_NET any -> $EXTERNAL_NET any (msg:"PW Scripted HTTP client user agent (curl/wget/python)"; flow:established,to_server; http.user_agent; pcre:"/^(curl|wget|python-requests|python-urllib)\//i"; classtype:policy-violation; metadata:mitre_technique T1071.001; sid:9000005; rev:1;)
+alert http $HOME_NET any -> $EXTERNAL_NET any (msg:"PW PowerShell HTTP client user agent"; flow:established,to_server; http.user_agent; content:"WindowsPowerShell"; nocase; classtype:policy-violation; metadata:mitre_technique T1071.001; sid:9000006; rev:1;)

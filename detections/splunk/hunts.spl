@@ -1,0 +1,78 @@
+``` PerimeterWatch - Splunk hunts (SPL)
+    Data: Sysmon via Universal Forwarder + Splunk Add-on for Microsoft Windows
+    index=windows sourcetype="XmlWinEventLog:Microsoft-Windows-Sysmon/Operational"
+    Each hunt mirrors a Wazuh rule ID so results can be cross-checked between the two SIEMs. ```
+
+
+``` H-01 (PW-001) Encoded PowerShell ```
+index=windows sourcetype="XmlWinEventLog:Microsoft-Windows-Sysmon/Operational" EventCode=1
+  (Image="*\\powershell.exe" OR Image="*\\pwsh.exe")
+| regex CommandLine="(?i)\s-e(nc|ncodedcommand)?\s+[A-Za-z0-9+/=]{20,}"
+| rex field=CommandLine "(?i)\s-e\w*\s+(?<b64>[A-Za-z0-9+/=]{20,})"
+| table _time host User ParentImage b64 CommandLine
+``` Decode b64 (UTF-16LE) in CyberChef or with the Decrypt2 app; record the decoded intent in the case notes. ```
+
+
+``` H-02 (PW-003) Office spawning a shell ```
+index=windows sourcetype="XmlWinEventLog:Microsoft-Windows-Sysmon/Operational" EventCode=1
+  (ParentImage="*\\winword.exe" OR ParentImage="*\\excel.exe" OR ParentImage="*\\outlook.exe" OR ParentImage="*\\powerpnt.exe")
+  (Image="*\\cmd.exe" OR Image="*\\powershell.exe" OR Image="*\\wscript.exe" OR Image="*\\mshta.exe" OR Image="*\\rundll32.exe")
+| table _time host User ParentImage Image CommandLine
+
+
+``` H-03 (PW-011) LSASS access with credential-dumping access masks ```
+index=windows sourcetype="XmlWinEventLog:Microsoft-Windows-Sysmon/Operational" EventCode=10 TargetImage="*\\lsass.exe"
+  GrantedAccess IN ("0x1010","0x1410","0x1438","0x143a","0x1fffff","0x1f3fff","0x40")
+| stats count values(GrantedAccess) as access by host SourceImage
+| sort - count
+
+
+``` H-04 (PW-004/PW-023) LOLBins making outbound connections ```
+index=windows sourcetype="XmlWinEventLog:Microsoft-Windows-Sysmon/Operational" EventCode=3
+  (Image="*\\certutil.exe" OR Image="*\\mshta.exe" OR Image="*\\regsvr32.exe" OR Image="*\\rundll32.exe" OR Image="*\\bitsadmin.exe")
+  NOT DestinationIp="10.10.*"
+| stats count values(DestinationHostname) as dest_host values(DestinationPort) as port by host Image DestinationIp
+
+
+``` H-05 (PW-013) New Run-key persistence, excluding a known-good baseline ```
+index=windows sourcetype="XmlWinEventLog:Microsoft-Windows-Sysmon/Operational" EventCode=13
+  TargetObject="*\\CurrentVersion\\Run*"
+| search NOT [| inputlookup run_key_baseline.csv | fields TargetObject]
+| table _time host Image TargetObject Details
+
+
+``` H-06 (PW-021/PW-022) Discovery bursts: 5+ recon binaries per host in 2 minutes ```
+index=windows sourcetype="XmlWinEventLog:Microsoft-Windows-Sysmon/Operational" EventCode=1
+  (Image="*\\whoami.exe" OR Image="*\\systeminfo.exe" OR Image="*\\ipconfig.exe" OR Image="*\\nltest.exe" OR Image="*\\tasklist.exe" OR Image="*\\netstat.exe" OR Image="*\\quser.exe")
+| bin _time span=2m
+| stats dc(Image) as distinct_tools values(Image) as tools values(ParentImage) as parents by _time host User
+| where distinct_tools>=5
+
+
+``` H-07 (PW-019/PW-020) Anti-forensics and recovery inhibition ```
+index=windows sourcetype="XmlWinEventLog:Microsoft-Windows-Sysmon/Operational" EventCode=1
+| regex CommandLine="(?i)(wevtutil(\.exe)?\"?\s+(cl|clear-log)|vssadmin(\.exe)?\"?\s+delete\s+shadows|wmic(\.exe)?\"?\s+shadowcopy\s+delete|bcdedit.{0,40}recoveryenabled\s+no)"
+| table _time host User ParentImage CommandLine
+
+
+``` H-08 (PW-025) Long DNS labels per process ```
+index=windows sourcetype="XmlWinEventLog:Microsoft-Windows-Sysmon/Operational" EventCode=22
+| eval first_label=mvindex(split(QueryName, "."), 0), label_len=len(first_label)
+| where label_len>=40
+| stats count dc(QueryName) as unique_queries max(label_len) as max_len by host Image
+| sort - unique_queries
+
+
+``` H-09 Rare parent-child pairs across the estate (baseline hunt, no single rule) ```
+index=windows sourcetype="XmlWinEventLog:Microsoft-Windows-Sysmon/Operational" EventCode=1 earliest=-7d
+| stats count dc(host) as hosts by ParentImage Image
+| where count<=3
+| sort count
+
+
+``` H-10 Process executed from user-writable paths, first seen in the last 24h ```
+index=windows sourcetype="XmlWinEventLog:Microsoft-Windows-Sysmon/Operational" EventCode=1 earliest=-30d
+  (Image="C:\\Users\\Public\\*" OR Image="C:\\PerfLogs\\*" OR Image="*\\AppData\\Local\\Temp\\*" OR Image="C:\\Windows\\Temp\\*")
+| stats min(_time) as first_seen count by host Image Hashes
+| where first_seen>=relative_time(now(), "-24h")
+| convert ctime(first_seen)

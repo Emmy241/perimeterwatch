@@ -1,0 +1,24 @@
+# Optional stage: Splunk Free alongside Wazuh (needs ~2.5 GB extra RAM on the SecOps VM).
+# Start:  cp .env.example .env && edit SPLUNK_PASSWORD && docker compose up -d
+# Web UI: http://10.10.20.10:8001  (8000 is left free for Velociraptor's client frontend)
+services:
+  splunk:
+    image: splunk/splunk:9.3
+    container_name: pw-splunk
+    restart: unless-stopped
+    environment:
+      SPLUNK_START_ARGS: "--accept-license"
+      SPLUNK_GENERAL_TERMS: "--accept-sgt-current-at-splunk-com"
+      SPLUNK_PASSWORD: ${SPLUNK_PASSWORD:?set SPLUNK_PASSWORD in .env}
+      SPLUNK_LICENSE_URI: Free
+    ports:
+      - "8001:8000"   # web UI
+      - "9997:9997"   # universal forwarder receiving port
+    volumes:
+      - splunk-var:/opt/splunk/var
+      - splunk-etc:/opt/splunk/etc
+    mem_limit: 2500m
+
+volumes:
+  splunk-var:
+  splunk-etc:

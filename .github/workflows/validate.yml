@@ -1,0 +1,32 @@
+name: validate-detections
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Wazuh rule checks and sample tests
+        run: python3 tests/validate.py
+
+      - name: Install Suricata
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q suricata jq
+
+      - name: Suricata rules load cleanly
+        run: |
+          sudo suricata -T -c /etc/suricata/suricata.yaml -S suricata/local.rules \
+            --set vars.address-groups.HOME_NET="[10.10.10.0/24]" -l /tmp
+
+      - name: Build the test pcap
+        run: |
+          pip install --quiet scapy
+          mkdir -p tests/pcap && python3 tests/make_pcap.py
+
+      - name: Suricata rules fire on the test pcap
+        run: sudo bash tests/test_suricata.sh

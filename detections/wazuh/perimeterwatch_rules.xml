@@ -1,0 +1,256 @@
+<!--
+  PerimeterWatch custom Wazuh rules
+  Rule ID range: 100100-100199
+  Endpoint rules chain off Wazuh's built-in Sysmon groups (0595-win-sysmon_rules.xml).
+  Network rules chain off Wazuh's built-in Suricata alert rule 86601 (0475-suricata_rules.xml).
+
+  Path matching note: Wazuh eventchannel fields can carry single or doubled backslashes,
+  so path separators are matched with .{1,3} rather than literal backslashes.
+-->
+
+<group name="perimeterwatch,sysmon,">
+
+  <!-- ===================== Execution ===================== -->
+
+  <rule id="100100" level="10">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image" type="pcre2">(?i)(powershell|pwsh)\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)\s-(e|en|enc|enco|encod|encode|encoded|encodedc|encodedcommand)\s+[A-Za-z0-9+/=]{20,}</field>
+    <description>PW-001: PowerShell launched with an encoded command</description>
+    <mitre><id>T1059.001</id><id>T1027</id></mitre>
+  </rule>
+
+  <rule id="100101" level="10">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image" type="pcre2">(?i)(powershell|pwsh)\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)(iex|invoke-expression).{0,80}(downloadstring|downloaddata|invoke-webrequest|iwr|net\.webclient)|(downloadstring|net\.webclient).{0,80}(iex|invoke-expression)</field>
+    <description>PW-002: PowerShell download-and-execute cradle</description>
+    <mitre><id>T1059.001</id><id>T1105</id></mitre>
+  </rule>
+
+  <rule id="100102" level="12">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.parentImage" type="pcre2">(?i)(winword|excel|powerpnt|outlook|onenote)\.exe$</field>
+    <field name="win.eventdata.image" type="pcre2">(?i)(cmd|powershell|pwsh|wscript|cscript|mshta|rundll32|regsvr32)\.exe$</field>
+    <description>PW-003: Office application spawned a shell or script host</description>
+    <mitre><id>T1566.001</id><id>T1204.002</id></mitre>
+  </rule>
+
+  <rule id="100103" level="10">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image" type="pcre2">(?i)certutil\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)(-|/)(urlcache|verifyctl|decode|decodehex)</field>
+    <description>PW-004: certutil used to download or decode a file</description>
+    <mitre><id>T1105</id><id>T1140</id></mitre>
+  </rule>
+
+  <rule id="100104" level="10">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image" type="pcre2">(?i)mshta\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)(https?://|javascript:|vbscript:)</field>
+    <description>PW-005: mshta executing remote or inline script</description>
+    <mitre><id>T1218.005</id></mitre>
+  </rule>
+
+  <rule id="100105" level="10">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image" type="pcre2">(?i)rundll32\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)(javascript:|mshtml.{0,10}runhtmlapplication|appdata.{1,3}local.{1,3}temp|users.{1,3}public)</field>
+    <description>PW-006: rundll32 executing script or a DLL from a user-writable path</description>
+    <mitre><id>T1218.011</id></mitre>
+  </rule>
+
+  <rule id="100106" level="12">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image" type="pcre2">(?i)regsvr32\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)/i:\s*https?://|scrobj\.dll</field>
+    <description>PW-007: regsvr32 loading a remote scriptlet (Squiblydoo)</description>
+    <mitre><id>T1218.010</id></mitre>
+  </rule>
+
+  <rule id="100107" level="10">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.parentImage" type="pcre2">(?i)wmiprvse\.exe$</field>
+    <field name="win.eventdata.image" type="pcre2">(?i)(cmd|powershell|pwsh|mshta|rundll32)\.exe$</field>
+    <description>PW-008: WMI provider host spawned a shell (WMI execution)</description>
+    <mitre><id>T1047</id></mitre>
+  </rule>
+
+  <rule id="100108" level="10">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image" type="pcre2">(?i)psexesvc\.exe$</field>
+    <description>PW-009: PsExec service executed a process (remote service execution)</description>
+    <mitre><id>T1569.002</id><id>T1021.002</id></mitre>
+  </rule>
+
+  <rule id="100109" level="8">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image" type="pcre2">(?i)(users.{1,3}public|perflogs|programdata.{1,3}[^.]{1,40}\.exe$|windows.{1,3}temp)</field>
+    <description>PW-010: Process executed from an unusual user-writable location</description>
+    <mitre><id>T1036.005</id></mitre>
+  </rule>
+
+  <!-- ===================== Credential access ===================== -->
+
+  <rule id="100110" level="14">
+    <if_group>sysmon_event_10</if_group>
+    <field name="win.eventdata.targetImage" type="pcre2">(?i)lsass\.exe$</field>
+    <field name="win.eventdata.grantedAccess" type="pcre2">(?i)^0x(1010|1410|1438|143a|1fffff|1f3fff|40)$</field>
+    <description>PW-011: Suspicious handle opened to LSASS memory</description>
+    <mitre><id>T1003.001</id></mitre>
+  </rule>
+
+  <rule id="100111" level="14">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)(comsvcs(\.dll)?.{0,20}minidump|procdump.{0,40}(lsass|-ma))</field>
+    <description>PW-012: LSASS memory dump attempted (comsvcs MiniDump or ProcDump)</description>
+    <mitre><id>T1003.001</id></mitre>
+  </rule>
+
+  <!-- ===================== Persistence & privilege ===================== -->
+
+  <rule id="100112" level="10">
+    <if_group>sysmon_event_13</if_group>
+    <field name="win.eventdata.targetObject" type="pcre2">(?i)currentversion.{1,3}(run|runonce).{1,3}</field>
+    <description>PW-013: Registry Run key value set (autostart persistence)</description>
+    <mitre><id>T1547.001</id></mitre>
+  </rule>
+
+  <rule id="100113" level="8">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image" type="pcre2">(?i)schtasks\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)/create</field>
+    <description>PW-014: Scheduled task created with schtasks</description>
+    <mitre><id>T1053.005</id></mitre>
+  </rule>
+
+  <rule id="100114" level="8">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image" type="pcre2">(?i)sc\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)\s(create|config)\s.{0,200}binpath</field>
+    <description>PW-015: Windows service created or modified with sc.exe</description>
+    <mitre><id>T1543.003</id></mitre>
+  </rule>
+
+  <rule id="100115" level="10">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image" type="pcre2">(?i)net1?\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)\suser\s.{1,100}\s/add</field>
+    <description>PW-016: Local user account created with net user /add</description>
+    <mitre><id>T1136.001</id></mitre>
+  </rule>
+
+  <rule id="100116" level="12">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image" type="pcre2">(?i)net1?\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)localgroup\s+"?administrators"?\s.{1,100}/add</field>
+    <description>PW-017: Account added to the local Administrators group</description>
+    <mitre><id>T1098</id></mitre>
+  </rule>
+
+  <!-- ===================== Defence evasion & impact ===================== -->
+
+  <rule id="100117" level="12">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)(set-mppreference.{0,80}-(disablerealtimemonitoring|disableioavprotection|disablebehaviormonitoring)\s+(\$true|1)|add-mppreference.{0,40}-exclusionpath)</field>
+    <description>PW-018: Microsoft Defender protection disabled or exclusion added</description>
+    <mitre><id>T1562.001</id></mitre>
+  </rule>
+
+  <rule id="100118" level="12">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)wevtutil(\.exe)?"?\s+(cl|clear-log)\s|clear-eventlog</field>
+    <description>PW-019: Windows event log cleared</description>
+    <mitre><id>T1070.001</id></mitre>
+  </rule>
+
+  <rule id="100119" level="14">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)(vssadmin(\.exe)?"?\s+delete\s+shadows|wmic(\.exe)?"?\s+shadowcopy\s+delete|bcdedit.{0,40}recoveryenabled\s+no)</field>
+    <description>PW-020: Shadow copies deleted or recovery disabled (ransomware precursor)</description>
+    <mitre><id>T1490</id></mitre>
+  </rule>
+
+  <!-- ===================== Discovery ===================== -->
+
+  <rule id="100120" level="3">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image" type="pcre2">(?i)(whoami|systeminfo|ipconfig|nltest|quser|tasklist|hostname|netstat)\.exe$</field>
+    <description>PW-021: Host or user discovery command executed</description>
+    <mitre><id>T1033</id><id>T1082</id><id>T1016</id></mitre>
+  </rule>
+
+  <rule id="100121" level="10" frequency="5" timeframe="120">
+    <if_matched_sid>100120</if_matched_sid>
+    <same_location />
+    <description>PW-022: Burst of 5+ discovery commands on one host within 2 minutes</description>
+    <mitre><id>T1082</id></mitre>
+  </rule>
+
+  <!-- ===================== Command & control / transfer ===================== -->
+
+  <rule id="100122" level="10">
+    <if_group>sysmon_event3</if_group>
+    <field name="win.eventdata.image" type="pcre2">(?i)(certutil|mshta|regsvr32|rundll32|bitsadmin|msiexec)\.exe$</field>
+    <field name="win.eventdata.destinationIp" type="pcre2">^(?!10\.10\.)</field>
+    <description>PW-023: Living-off-the-land binary made an outbound network connection</description>
+    <mitre><id>T1218</id><id>T1105</id></mitre>
+  </rule>
+
+  <rule id="100123" level="8">
+    <if_group>sysmon_event_11</if_group>
+    <field name="win.eventdata.image" type="pcre2">(?i)(powershell|pwsh|certutil|bitsadmin|mshta|wscript|cscript)\.exe$</field>
+    <field name="win.eventdata.targetFilename" type="pcre2">(?i)(appdata.{1,3}local.{1,3}temp|downloads|users.{1,3}public).{1,200}\.(exe|dll|scr|ps1|bat|hta|vbs)$</field>
+    <description>PW-024: Script host or LOLBin wrote an executable to a user-writable folder</description>
+    <mitre><id>T1105</id></mitre>
+  </rule>
+
+  <rule id="100124" level="8">
+    <if_group>sysmon_event_22</if_group>
+    <field name="win.eventdata.queryName" type="pcre2">(?i)^[a-z0-9-]{40,}\.</field>
+    <description>PW-025: Unusually long DNS label queried (possible DNS tunnelling)</description>
+    <mitre><id>T1071.004</id><id>T1048</id></mitre>
+  </rule>
+
+</group>
+
+<group name="perimeterwatch,suricata,network,">
+
+  <!-- Suricata alerts arrive from pfSense via syslog (EVE JSON) and match built-in rule 86601 -->
+
+  <rule id="100140" level="8">
+    <if_sid>86601</if_sid>
+    <field name="alert.signature_id">^9000001$</field>
+    <description>PW-026: Suricata - TCP port scan from the attack segment</description>
+    <mitre><id>T1046</id></mitre>
+  </rule>
+
+  <rule id="100141" level="10">
+    <if_sid>86601</if_sid>
+    <field name="alert.signature_id">^9000002$</field>
+    <description>PW-027: Suricata - SMB connection from the attack segment to the LAN</description>
+    <mitre><id>T1021.002</id></mitre>
+  </rule>
+
+  <rule id="100142" level="10">
+    <if_sid>86601</if_sid>
+    <field name="alert.signature_id">^9000003$</field>
+    <description>PW-028: Suricata - RDP connection flood (possible brute force)</description>
+    <mitre><id>T1110.001</id></mitre>
+  </rule>
+
+  <rule id="100143" level="8">
+    <if_sid>86601</if_sid>
+    <field name="alert.signature_id">^9000004$</field>
+    <description>PW-029: Suricata - long DNS query from the LAN (possible tunnelling)</description>
+    <mitre><id>T1071.004</id></mitre>
+  </rule>
+
+  <rule id="100144" level="7">
+    <if_sid>86601</if_sid>
+    <field name="alert.signature_id">^900000[56]$</field>
+    <description>PW-030: Suricata - scripted HTTP client (curl/wget/python/PowerShell) leaving the LAN</description>
+    <mitre><id>T1071.001</id><id>T1105</id></mitre>
+  </rule>
+
+</group>
